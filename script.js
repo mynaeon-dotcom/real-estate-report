@@ -1,5 +1,5 @@
 /* 부동산 보고서 웹앱 · 화면 동작
-   자료는 index.html 안의 APP_DATA(원본)에 들어 있다. 인터넷에서 아무것도 불러오지 않는다. */
+   자료는 supabase-loader.js 가 Supabase 에서 받아 APP_DATA 에 넣어 준다. */
 (function () {
   "use strict";
   var CFG = window.APP_CONFIG, ORIG = window.APP_DATA, META = window.APP_META;
@@ -1519,5 +1519,8 @@
     showTab(CFG.menu_items[0].id);
     renderAll();
   }
-  document.addEventListener("DOMContentLoaded", init);
+  /* 로더가 자료를 받은 뒤에 이 파일을 띄우므로, 이미 화면이 준비된
+     상태일 수 있다. 그럴 때는 바로 init 을 부른다. */
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
 })();
