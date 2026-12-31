@@ -1360,7 +1360,7 @@
   var DL설정 = { 은닉1: 16, 은닉2: 8, 씨앗: [11, 23, 37, 41, 53], 묶음: 256, 최대회: 60, 참음: 8,
                  lr: 0.0003, 감쇠: 1e-3 };
   function 딥인가() { return 예측방식 === "딥러닝"; }
-  function 모델이름() { return 딥인가() ? "딥러닝" : "GBDT"; }
+  function 모델이름() { return 딥인가() ? "딥러닝" : (예측방식 === "ADMA" ? "ADMA" : "GBDT"); }
 
   function 씨난수(seed) {
     var a = seed >>> 0;
@@ -1776,6 +1776,393 @@
     });
     return DL조립(d);
   }
+
+  /* ================= 동적모형평균 (ADMA) 예측 (2026-12-31 · 홍박사님 요청) =================
+     위쪽 「동적모형평균(ADMA) 예측」 단추를 누르면 이 방법으로 예측한다.
+     근거: Yusupova, Pavlidis & Pavlidis (2019) "Adaptive Dynamic Model Averaging with an
+     Application to House Price Forecasting" (arXiv 1912.04661) 와 Raftery, Kárný & Ettler (2010).
+     설계 규칙은 C:\my skill\.claude\skills\adma-forecast\SKILL.md 에 있다.
+
+       · 동적 선형모형(DLM) 여러 개를 동시에 돌리고, 그 예측을 시점마다 바뀌는 가중치로 평균한다.
+       · 각 DLM 의 계수는 칼만 필터로 매 시점 갱신된다 (계수가 시간에 따라 변한다).
+       · 망각계수 λ 는 고정하지 않고, 1기 앞 제곱오차를 줄이는 쪽으로 ADAM 으로 매 시점 고친다
+         (적응형 망각 · 논문 2.2절 · 부록 A). 시작 0.99 · 범위 0.9~0.999 · γ=0.005 · β1=β2=0.8.
+       · 모형 가중치는 ConfHedge (V'yugin & Trunov 2019 · 논문 2.3절) 로 정한다. 손을 볼 설정값이 없다.
+       · 변수는 모두 넣되 8개 묶음으로 나눠, 묶음을 넣고 빼는 모든 조합 2^8 = 256 개 모형을 만든다.
+         최근 흐름(1기 · 3기 · 반년 변화)과 상수는 모든 모형에 들어간다 (자기회귀 몫).
+       · 한 묶음 안의 여러 변수는 첫 주성분 하나로 줄인다 (모형 하나의 차원을 작게 하려고).
+         주성분과 눈금은 감춘 구간 앞의 자료로만 잰다.
+       · 지역마다 · 앞선기간마다 따로 돌린다 (논문도 지역마다 따로 돌렸다).
+       · h기 뒤 값은 h기가 지나야 보이므로, 그때 가서 계수를 갱신한다 (Raftery 외 2010 의 「측정 지연」).
+     ⛔ 감춘 구간의 성적은 「그 시점까지 보인 자료만으로 낸 예측」의 오차다 (재귀적 표본 밖 예측).
+        GBDT · 딥러닝은 감춘 구간 앞에서 배움을 멈추지만, ADMA 는 원래 매 시점 갱신하는 방법이라
+        감춘 구간 안에서도 지난 자료로 계수를 고친다. 미래 값은 쓰지 않는다. */
+  var ADMA묶음 = [
+    { 이름: "추세 · 평균회귀", 묶음: ["한 해 · 세 해 추세", "이동평균과의 거리", "출렁임", "장기 상승세", "최근 고점·저점 사이 위치"] },
+    { 이름: "전국 흐름", 묶음: ["전국 흐름"] },
+    { 이름: "대출금리", 묶음: ["금리 (한국은행)"] },
+    { 이름: "시장금리 · 환율", 묶음: ["시장금리 · 환율 (한국은행)"] },
+    { 이름: "물가 · 경기", 묶음: ["물가 · 경기 (한국은행)"] },
+    { 이름: "주택 공급", 묶음: ["주택 공급 (국토교통부)"] },
+    { 이름: "인구 · 고용", 묶음: ["인구 구조 (지금까지)", "인구 구조 (앞날 추계)", "고용", "인구 이동", "인구 · 가구 (KOSIS)"] },
+    { 이름: "부동산 시장", 묶음: ["부동산 시장 (부동산원 · KOSIS)", "이 구 전세 · 거래 (부동산원)"] }
+  ];
+  var ADMA핵심 = "최근 흐름";
+  var ADMA설정 = { g: 100, 람다0: 0.99, 람다위: 0.999, 람다아래: 0.9, 걸음: 5e-3, b1: 0.8, b2: 0.8 };
+  function ADMA인가() { return 예측방식 === "ADMA"; }
+  function 특성열(이름) {
+    for (var q = 0; q < 특성표.length; q++) if (특성표[q].이름 === 이름) return q;
+    return -1;
+  }
+
+  /* 입력 변환 만들기 · 감춘 구간 앞의 줄들로만 잰다 */
+  function ADMA변환만들기(줄들) {
+    var P = 특성표.length, j, i;
+    var 평균 = new Array(P).fill(0), 표준 = new Array(P).fill(0), 가운데 = new Array(P).fill(0);
+    for (j = 0; j < P; j++) {
+      var 값 = [];
+      for (i = 0; i < 줄들.length; i++) { var v = 줄들[i][j]; if (isFinite(v)) 값.push(v); }
+      if (값.length < 20) continue;
+      var a = mean(값), s = 0;
+      for (i = 0; i < 값.length; i++) s += (값[i] - a) * (값[i] - a);
+      s = Math.sqrt(s / 값.length);
+      값.sort(function (x, y) { return x - y; });
+      가운데[j] = quantile(값, 0.5);
+      if (s > 1e-12) { 평균[j] = a; 표준[j] = s; }
+    }
+    function z(줄, j2) {
+      var v = 줄[j2];
+      if (!isFinite(v) || !표준[j2]) return 0;
+      var w = (v - 평균[j2]) / 표준[j2];
+      return w > 5 ? 5 : (w < -5 ? -5 : w);
+    }
+    var 핵심 = [];
+    특성표.forEach(function (f, j2) { if (f.묶음 === ADMA핵심 && 표준[j2]) 핵심.push(j2); });
+    var 묶음들 = [];
+    ADMA묶음.forEach(function (g) {
+      var 열 = [];
+      특성표.forEach(function (f, j2) { if (g.묶음.indexOf(f.묶음) >= 0 && 표준[j2]) 열.push(j2); });
+      if (!열.length) return;
+      var c = 열.length, 짐 = new Array(c).fill(1 / Math.sqrt(c)), r, p, q;
+      if (c > 1) {
+        // 첫 주성분 · 공분산 행렬에 거듭제곱법
+        var 공 = new Float64Array(c * c), 줄z = new Float64Array(c);
+        for (i = 0; i < 줄들.length; i++) {
+          for (p = 0; p < c; p++) 줄z[p] = z(줄들[i], 열[p]);
+          for (p = 0; p < c; p++) for (q = 0; q < c; q++) 공[p * c + q] += 줄z[p] * 줄z[q];
+        }
+        for (r = 0; r < 200; r++) {
+          var 새 = new Array(c).fill(0), 길이 = 0;
+          for (p = 0; p < c; p++) for (q = 0; q < c; q++) 새[p] += 공[p * c + q] * 짐[q];
+          for (p = 0; p < c; p++) 길이 += 새[p] * 새[p];
+          길이 = Math.sqrt(길이);
+          if (!(길이 > 0)) break;
+          for (p = 0; p < c; p++) 새[p] /= 길이;
+          짐 = 새;
+        }
+        // 부호 · 가장 큰 짐이 + 가 되게 (해석을 쉽게)
+        var 큰 = 0;
+        for (p = 0; p < c; p++) if (Math.abs(짐[p]) > Math.abs(짐[큰])) 큰 = p;
+        if (짐[큰] < 0) 짐 = 짐.map(function (v) { return -v; });
+      }
+      var 점수 = [];
+      for (i = 0; i < 줄들.length; i++) {
+        var s2 = 0;
+        for (p = 0; p < c; p++) s2 += 짐[p] * z(줄들[i], 열[p]);
+        점수.push(s2);
+      }
+      var m2 = mean(점수), sd = 0;
+      for (i = 0; i < 점수.length; i++) sd += (점수[i] - m2) * (점수[i] - m2);
+      sd = Math.sqrt(sd / Math.max(1, 점수.length)) || 1;
+      묶음들.push({ 이름: g.이름, 열: 열, 짐: 짐, 눈금: sd });
+    });
+    return { 평균: 평균, 표준: 표준, 가운데: 가운데, 핵심: 핵심, 묶음들: 묶음들 };
+  }
+  function ADMA입력(원시, 변, out) {
+    function z(j2) {
+      var v = 원시[j2];
+      if (!isFinite(v) || !변.표준[j2]) return 0;
+      var w = (v - 변.평균[j2]) / 변.표준[j2];
+      return w > 5 ? 5 : (w < -5 ? -5 : w);
+    }
+    var k = 0, p;
+    out[k++] = 1;
+    for (p = 0; p < 변.핵심.length; p++) out[k++] = z(변.핵심[p]);
+    for (var g = 0; g < 변.묶음들.length; g++) {
+      var b = 변.묶음들[g], s = 0;
+      for (p = 0; p < b.열.length; p++) s += b.짐[p] * z(b.열[p]);
+      s /= b.눈금;
+      out[k++] = s > 5 ? 5 : (s < -5 ? -5 : s);
+    }
+    return out;
+  }
+
+  /* 적응형 망각 DLM 하나 (논문 식 13~19 · 부록 A 를 다시 유도해 옮김) */
+  function AF새(자리) {
+    return { 자리: 자리, d: 자리.length, 시작: false };
+  }
+  function AF첫(M, x, y) {
+    var d = M.d, g = ADMA설정.g, i, Q = 0;
+    M.θ = new Float64Array(d); M.dθ = new Float64Array(d);
+    M.C = new Float64Array(d * d); M.dC = new Float64Array(d * d);
+    for (i = 0; i < d; i++) { M.C[i * d + i] = g; Q += g * x[i] * x[i]; }
+    if (!(Q > 0)) Q = 1;
+    for (i = 0; i < d; i++) M.θ[i] = y * g * x[i] / Q;           // θ1 = ε1 A1 , A1 = C1 x / Q1
+    M.S = Math.max(1e-6, 0.5 * (y * y + y * y / Q));
+    M.dS = 0; M.n = 2; M.λ = ADMA설정.람다0; M.am = 0; M.av = 0; M.at = 0;
+    M.시작 = true;
+  }
+  function AF갱신(M, x, y, 칸) {
+    if (!M.시작) { AF첫(M, x, y); return; }
+    var d = M.d, λ = M.λ, C = M.C, dC = M.dC, θ = M.θ, dθ = M.dθ, i, j;
+    var Cx = 칸.Cx, dCx = 칸.dCx, A = 칸.A, dA = 칸.dA;
+    var xCx = 0, xdCx = 0, 예 = 0, xdθ = 0;
+    for (i = 0; i < d; i++) {
+      var s1 = 0, s2 = 0, o = i * d;
+      for (j = 0; j < d; j++) { s1 += C[o + j] * x[j]; s2 += dC[o + j] * x[j]; }
+      Cx[i] = s1; dCx[i] = s2;
+      xCx += x[i] * s1; xdCx += x[i] * s2;
+      예 += x[i] * θ[i]; xdθ += x[i] * dθ[i];
+    }
+    M.n += 1;
+    var n = M.n, S = M.S, dS = M.dS;
+    var Q = xCx / λ + S;
+    if (!(Q > 1e-12)) Q = 1e-12;
+    var dQ = xdCx / λ - xCx / (λ * λ) + dS;
+    var ε = y - 예;
+    var dJ = -ε * xdθ;
+    for (i = 0; i < d; i++) {
+      A[i] = Cx[i] / (λ * Q);
+      dA[i] = dCx[i] / (λ * Q) - A[i] / λ - A[i] * dQ / Q;
+    }
+    var r = ε * ε / Q;
+    M.dS = dS + (dS * (r - 1) + S * (-2 * ε * xdθ / Q - ε * ε * dQ / (Q * Q))) / n;
+    M.S = Math.max(1e-10, S + S * (r - 1) / n);
+    for (i = 0; i < d; i++) {
+      dθ[i] = dθ[i] + dA[i] * ε - A[i] * xdθ;
+      θ[i] = θ[i] + A[i] * ε;
+    }
+    // C ← C/λ − A A' Q ,  dC ← dC/λ − C/λ² − Q (dA A' + A dA') − dQ A A'
+    for (i = 0; i < d; i++) {
+      var o2 = i * d;
+      for (j = 0; j < d; j++) {
+        var c = C[o2 + j], AA = A[i] * A[j];
+        dC[o2 + j] = dC[o2 + j] / λ - c / (λ * λ) - Q * (dA[i] * A[j] + A[i] * dA[j]) - dQ * AA;
+        C[o2 + j] = c / λ - AA * Q;
+      }
+    }
+    // λ 를 ADAM 으로 고친다
+    if (isFinite(dJ)) {
+      var b1 = ADMA설정.b1, b2 = ADMA설정.b2;
+      M.at += 1;
+      M.am = b1 * M.am + (1 - b1) * dJ;
+      M.av = b2 * M.av + (1 - b2) * dJ * dJ;
+      var mh = M.am / (1 - Math.pow(b1, M.at)), vh = M.av / (1 - Math.pow(b2, M.at));
+      var 새λ = λ - ADMA설정.걸음 * mh / (Math.sqrt(vh) + 1e-8);
+      M.λ = Math.min(ADMA설정.람다위, Math.max(ADMA설정.람다아래, 새λ));
+    }
+    // 수치가 깨지면 그 모형만 처음부터 다시 (드묾)
+    if (!isFinite(M.S) || !isFinite(θ[0]) || !isFinite(C[0])) M.시작 = false;
+  }
+
+  /* ConfHedge (V'yugin & Trunov 2019 · 논문 식 25~32 · Fixed Share 섞기) */
+  function CH새(K) {
+    var w = new Float64Array(K).fill(1 / K);
+    return { K: K, w: w, η: Infinity, Δ: 0, τ: 0 };
+  }
+  function CH갱신(H, 손실) {
+    var K = H.K, w = H.w, k, 최소 = Infinity, h = 0, mu = new Float64Array(K), m;
+    for (k = 0; k < K; k++) { h += w[k] * 손실[k]; if (손실[k] < 최소) 최소 = 손실[k]; }
+    if (H.η === Infinity) {
+      var 셈 = 0;
+      for (k = 0; k < K; k++) if (손실[k] === 최소) { mu[k] = 1; 셈++; }
+      for (k = 0; k < K; k++) mu[k] /= 셈;
+      m = 최소;
+    } else {
+      var Z = 0;
+      for (k = 0; k < K; k++) { mu[k] = w[k] * Math.exp(-H.η * (손실[k] - 최소)); Z += mu[k]; }
+      for (k = 0; k < K; k++) mu[k] /= Z;
+      m = 최소 - Math.log(Z) / H.η;
+    }
+    H.Δ += Math.max(0, h - m);
+    H.η = H.Δ > 0 ? Math.max(1, Math.log(K)) / H.Δ : Infinity;
+    H.τ += 1;
+    var 고르게 = 1 / ((H.τ + 1) * K), 몫 = H.τ / (H.τ + 1);
+    for (k = 0; k < K; k++) w[k] = 고르게 + 몫 * mu[k];
+  }
+
+  /* 한 분야의 ADMA · 지역마다 · 앞선기간마다 재귀적으로 돌린다 */
+  function ADMA학습(계열들, 자리들, m, 홀드) {
+    var 쓸계열 = 계열들.filter(function (s) { return !s.빌림; });
+    if (!쓸계열.length) return null;
+    // 1) 변환 · 감춘 구간 앞의 줄로만
+    var 앞줄 = [];
+    쓸계열.forEach(function (s) {
+      var n = s.x.length, 자름 = n - 홀드;
+      자리들.forEach(function (h) {
+        for (var t = 3 * s.m; t < 자름; t += 2) {
+          앞줄.push(특성한줄(s.x, t, h, s.m, s.지역번호, s.인구, s.전국, s.공급, s.금리, s.보조));
+        }
+      });
+    });
+    if (앞줄.length < 50) return null;
+    var 변 = ADMA변환만들기(앞줄);
+    var G = 변.묶음들.length, P = 1 + 변.핵심.length + G, K = 1 << G, k, i;
+    var 기본 = [];
+    for (i = 0; i <= 변.핵심.length; i++) 기본.push(i);
+    var 모형자리 = [];
+    for (k = 0; k < K; k++) {
+      var 자리 = 기본.slice();
+      for (var g = 0; g < G; g++) if (k & (1 << g)) 자리.push(1 + 변.핵심.length + g);
+      모형자리.push(자리);
+    }
+    var 칸 = { Cx: new Float64Array(P), dCx: new Float64Array(P), A: new Float64Array(P), dA: new Float64Array(P) };
+    var xs = new Float64Array(P), u = new Float64Array(P);
+    var 오차 = { gbdt: {}, flat: {}, rw: {} }, 잰자리 = {};
+    var 계수 = {}, PIP합 = new Array(G).fill(0), PIP셈 = 0, λ합 = 0, λ무게 = 0, λ셈 = 0, 기준몫합 = { rw: 0, flat: 0 };
+
+    쓸계열.forEach(function (s) {
+      var x = s.x, n = x.length, 시작 = 3 * s.m, 자름 = n - 홀드;
+      계수[s.지역번호] = {};
+      자리들.forEach(function (h) {
+        // 맞힐 값과 입력 (t = 예측 시점)
+        var U = [], Y = [], t;
+        for (t = 0; t < n; t++) { U.push(null); Y.push(NaN); }
+        for (t = 시작; t < n; t++) {
+          var 줄 = 특성한줄(x, t, h, s.m, s.지역번호, s.인구, s.전국, s.공급, s.금리, s.보조);
+          U[t] = ADMA입력(줄, 변, new Float64Array(P));
+          if (t + h <= n - 1) Y[t] = 목표값(x, t, h);
+        }
+        // 눈금 · 감춘 구간 앞에 실현된 값들로
+        var 앞값 = [];
+        for (t = 시작; t + h < 자름; t++) if (isFinite(Y[t])) 앞값.push(Y[t]);
+        var ysd = 0;
+        if (앞값.length >= 8) {
+          var ya = mean(앞값);
+          for (t = 0; t < 앞값.length; t++) ysd += (앞값[t] - ya) * (앞값[t] - ya);
+          ysd = Math.sqrt(ysd / 앞값.length);
+        }
+        if (!(ysd > 1e-9)) ysd = 0.01;
+
+        /* 망각계수 범위 · 앞선기간이 길수록 기억을 길게 (기억 길이 1/(1−λ) 가 h 의 10배 이상).
+           h = 1 이면 논문 값(0.9 ~ 0.999)과 같다. 2026-12-31 · 시도 아파트 · 단독 자료로 견주어 정함 */
+        ADMA설정.람다아래 = 1 - 0.1 / h;
+        ADMA설정.람다위 = Math.max(0.999, 1 - 0.01 / h);
+        ADMA설정.람다0 = Math.max(0.99, 1 - 0.1 / h);
+        var 모형들 = 모형자리.map(function (z) { return AF새(z); });
+        /* 전문가 풀에 기준 예측 둘을 함께 넣는다 · [K] 표류 랜덤워크 (맞힐 값 0) · [K+1] 무변동.
+           ConfHedge 는 가장 나은 전문가(의 연속)에 가깝게 따라가도록 보장되므로, 회귀 모형들이
+           기준선보다 못한 앞선기간에서는 가중치가 기준선으로 옮겨 간다. */
+        var KK = K + 2;
+        var CH = CH새(KK);
+        var 지난예측 = {};
+        var f = new Float64Array(KK);
+        for (var o = 시작; o < n; o++) {
+          var r0 = o - h;
+          if (r0 >= 시작 && isFinite(Y[r0])) {
+            var yv = Y[r0] / ysd, ur = U[r0];
+            for (k = 0; k < K; k++) {
+              var Mk = 모형들[k];
+              for (i = 0; i < Mk.d; i++) xs[i] = ur[Mk.자리[i]];
+              AF갱신(Mk, xs, yv, 칸);
+            }
+            var F = 지난예측[r0];
+            if (F) {
+              var 손실 = new Float64Array(KK);
+              for (k = 0; k < KK; k++) { var e = yv - F[k]; 손실[k] = 0.5 * e * e; }
+              CH갱신(CH, 손실);
+              delete 지난예측[r0];
+            }
+          }
+          var uo = U[o], 합 = 0;
+          for (k = 0; k < K; k++) {
+            var M2 = 모형들[k], v = 0;
+            if (M2.시작) for (i = 0; i < M2.d; i++) v += uo[M2.자리[i]] * M2.θ[i];
+            f[k] = v;
+          }
+          f[K] = 0;
+          f[K + 1] = -표류몫(x, o) * Math.sqrt(h) / ysd;
+          var 합w0 = 0;
+          for (k = 0; k < KK; k++) 합w0 += CH.w[k];
+          for (k = 0; k < KK; k++) 합 += CH.w[k] * f[k] / 합w0;
+          if (o + h <= n - 1) 지난예측[o] = Float64Array.from(f);
+          if (o >= Math.max(시작, 자름 - 1) && o + h <= n - 1 && o + h >= 자름) {
+            var 실제 = x[o + h] - x[o];
+            var 밀림 = { gbdt: 목표되돌리기(x, o, h, 합 * ysd), flat: 0, rw: 표류(x, o) * h };
+            잰자리[h] = 1;
+            for (var kk in 밀림) (오차[kk][h] = 오차[kk][h] || []).push(실제 - 밀림[kk]);
+          }
+        }
+        // 2) 마지막 시점의 평균 계수 = Σ w_k θ_k (모형마다 빠진 자리는 0)
+        var β = new Array(P).fill(0), 합w = 0;
+        for (k = 0; k < KK; k++) 합w += CH.w[k];
+        for (k = 0; k < K; k++) {
+          var M3 = 모형들[k], wk = CH.w[k] / 합w;
+          if (M3.시작) {
+            for (i = 0; i < M3.d; i++) β[M3.자리[i]] += wk * M3.θ[i] * ysd;
+            λ합 += wk * M3.λ; λ무게 += wk;
+          }
+          for (var g2 = 0; g2 < G; g2++) if (k & (1 << g2)) PIP합[g2] += wk;
+        }
+        λ셈 += 1; PIP셈 += 1;
+        기준몫합.rw += CH.w[K] / 합w; 기준몫합.flat += CH.w[K + 1] / 합w;
+        // 끝 자리 = 무변동 전문가의 가중치 (예측 때 −표류몫·√h 에 곱한다)
+        계수[s.지역번호][h] = β.map(function (v) { return Number(v.toPrecision(7)); })
+          .concat([Number((CH.w[K + 1] / 합w).toPrecision(7))]);
+      });
+    });
+    if (!Object.keys(오차.gbdt).length) return null;
+    오차.잰자리 = Object.keys(잰자리).map(Number).sort(function (a, b) { return a - b; });
+
+    var PIP = 변.묶음들.map(function (b, g) { return { 이름: b.이름, 값: PIP합[g] / Math.max(1, PIP셈) }; });
+    // 중요도 · 묶음의 포함확률을 그 묶음 변수들에 주성분 짐 크기대로 나눠 준다 (핵심 변수는 늘 1)
+    var 중요도 = new Array(특성표.length).fill(0), 전체 = 0;
+    변.핵심.forEach(function (j) { 중요도[j] = 1 / Math.max(1, 변.핵심.length); });
+    변.묶음들.forEach(function (b, g) {
+      var 짐합 = b.짐.reduce(function (a, v) { return a + Math.abs(v); }, 0) || 1;
+      b.열.forEach(function (j, p) { 중요도[j] += PIP[g].값 * Math.abs(b.짐[p]) / 짐합; });
+    });
+    중요도.forEach(function (v) { 전체 += v; });
+    if (전체 > 0) 중요도 = 중요도.map(function (v) { return v / 전체; });
+
+    var 모델 = {
+      종류: "ADMA", 변: 변, 계수: 계수, 자리들: 자리들.slice(), PIP: PIP, 모형수: K,
+      λ평균: λ무게 > 0 ? λ합 / λ무게 : ADMA설정.람다0, 중요도: 중요도, 가운데: 변.가운데,
+      기준몫: { rw: 기준몫합.rw / Math.max(1, λ셈), flat: 기준몫합.flat / Math.max(1, λ셈) },
+      구범위: 지금범위 === "구",
+      줄수: 쓸계열.length * 자리들.length
+    };
+    return { 모델: ADMA조립(모델), 오차: 오차 };
+  }
+  function ADMA조립(d) {
+    var P = 1 + d.변.핵심.length + d.변.묶음들.length, u = new Float64Array(P);
+    var 지역c = 특성열("지역"), hc = 특성열("앞선기간"), 표류c = 특성열("장기 상승세");
+    d.예측 = function (원시) {
+      var 표 = d.계수[원시[지역c]] || d.계수[String(원시[지역c])];
+      if (!표) return 0;
+      var h = 원시[hc], β = 표[h] || 표[String(h)];
+      if (!β) {
+        var 가까운 = d.자리들[0];
+        d.자리들.forEach(function (k) { if (Math.abs(k - h) < Math.abs(가까운 - h)) 가까운 = k; });
+        β = 표[가까운] || 표[String(가까운)];
+      }
+      ADMA입력(원시, d.변, u);
+      var s = 0;
+      for (var i = 0; i < P; i++) s += β[i] * u[i];
+      // 무변동 전문가 몫 (자치구 범위는 표류몫이 0 이라 랜덤워크와 같다)
+      var 표류값 = d.구범위 ? 0 : 원시[표류c];
+      if (β.length > P && isFinite(표류값)) s += β[P] * (-표류값 * Math.sqrt(h));
+      return s;
+    };
+    return d;
+  }
+  function ADMA내보내기(d) {
+    var o = {}, k;
+    for (k in d) if (k !== "예측") o[k] = d[k];
+    o.중요도 = d.중요도.map(function (v) { return Number(v.toPrecision(4)); });
+    return o;
+  }
+  function ADMA되살리기(o) { return ADMA조립(o); }
 
   /* 지금 고른 방식으로 배운다 (GBDT 또는 딥러닝) */
   function 학습하기(X, y, 검증, 중요도안함) {
@@ -2462,7 +2849,7 @@
       return c;
     });
   }
-  function 방식머리() { return 딥인가() ? "딥|" : ""; }
+  function 방식머리() { return 딥인가() ? "딥|" : (ADMA인가() ? "adma|" : ""); }
   function 미리모델(분야) {
     var C = window.FORECAST_CACHE;
     if (!C || !C.모델) return null;
@@ -2488,7 +2875,7 @@
     } else if (d.변형 === "거시뺌") {
       계열들 = 거시빼기(계열들);
     }
-    var 모델 = d.모델.종류 === "딥" ? DL되살리기(d.모델) : 모델조립({
+    var 모델 = d.모델.종류 === "ADMA" ? ADMA되살리기(d.모델) : d.모델.종류 === "딥" ? DL되살리기(d.모델) : 모델조립({
       시작값: d.모델.시작값, lr: d.모델.lr, 줄수: d.모델.줄수,
       나무들: d.모델.나무들.map(나무펴기), 경계: 빈칸되돌리기(d.모델.경계),
       중요도: d.모델.중요도, 가운데: 빈칸되돌리기(d.모델.가운데)
@@ -2513,6 +2900,12 @@
     return out;
   }
   function 모델내보내기(M) {
+    if (M.모델.종류 === "ADMA") {
+      return {
+        자리들: M.자리들, 홀드: M.홀드, 공급: M.공급, 거시: M.거시, 변형: M.변형, 오차: 오차줄이기(M.오차),
+        모델: ADMA내보내기(M.모델)
+      };
+    }
     if (M.모델.종류 === "딥") {
       return {
         자리들: M.자리들, 홀드: M.홀드, 공급: M.공급, 거시: M.거시, 변형: M.변형, 오차: 오차줄이기(M.오차),
@@ -2533,9 +2926,9 @@
     var out = { 지문: 예측지문(), 모델: {} };
     키들.forEach(function (키) {
       var p = 키.split("|");
-      var 딥 = p[0] === "딥";
-      if (딥) p = p.slice(1);
-      예측방식 = 딥 ? "딥러닝" : "일반";
+      var 딥 = p[0] === "딥", 동 = p[0] === "adma";
+      if (딥 || 동) p = p.slice(1);
+      예측방식 = 딥 ? "딥러닝" : (동 ? "ADMA" : "일반");
       범위로(p[0]);
       var M = 예측모델(p[1]);
       if (M) out.모델[키] = 모델내보내기(M);
@@ -2544,10 +2937,10 @@
     범위로("시도");
     return out;
   }
-  /* 키 = "시도|아파트" (GBDT) · "딥|시도|아파트" (딥러닝) */
+  /* 키 = "시도|아파트" (GBDT) · "딥|시도|아파트" (딥러닝) · "adma|시도|아파트" (ADMA) */
   function 미리키목록() {
     var 키들 = [];
-    ["", "딥|"].forEach(function (머리) {
+    ["", "딥|", "adma|"].forEach(function (머리) {
       ["시도", "구"].forEach(function (b) {
         var 본 = {};
         rows.forEach(function (r) {
@@ -2576,6 +2969,24 @@
 
       // 감출 구간은 넉넉히 둔다. 짧게 감추면 1~2년 앞밖에 재지 못한다.
       var 홀드 = Math.max(2 * m, Math.min(6 * m, Math.floor(계열들[0].x.length * 0.3)));
+
+      /* 동적모형평균(ADMA) · 변수는 모두 넣고, 어느 묶음을 쓸지는 시점마다 모형 가중치가 정한다 */
+      if (ADMA인가()) {
+        var 결과 = ADMA학습(계열들, 자리들, m, 홀드);
+        if (!결과) return null;
+        var 공있 = 계열들.some(function (s) { return !!s.공급; });
+        var 고정계열 = 계열들;
+        모델캐시[모델키] = {
+          모델: 결과.모델, 계열들: 계열들, 자리들: 자리들, m: m, H: H,
+          오차: 결과.오차, 홀드: 홀드,
+          공급: { 있나: 공있, 씀: 공있, 배수: null },
+          거시: 지금범위 === "구" ? { 씀: true, 배수: null } : null, 변형: "그대로",
+          계열찾기: function (지역) {
+            return 고정계열.filter(function (s) { return s.지역 === 지역; })[0] || null;
+          }
+        };
+        return 모델캐시[모델키];
+      }
 
       /* 주택 공급을 넣을지 말지를 자료가 정한다.
          공급을 넣은 모델과 뺀 모델을 같은 구간을 감춘 채 배워 그 구간을 맞혀 보고,
@@ -3300,7 +3711,18 @@
     주.appendChild(el("p", null,
       "바탕은 " + r.출처 + " 의 " + (r.지표단위 || "지수") + " " + 값.length + "개 시점 ("
       + String(값[0][0]).slice(0, 7) + " ~ " + String(마지막때).slice(0, 7) + ") 입니다. "
-      + (M.모델.종류 === "딥"
+      + (M.모델.종류 === "ADMA"
+        ? "예측은 동적모형평균(ADMA · Adaptive Dynamic Model Averaging)으로 합니다. "
+          + "계수가 시간에 따라 변하는 동적 선형모형 " + M.모델.모형수 + "개를 함께 돌리고, 그 예측을 시점마다 "
+          + "바뀌는 가중치로 평균합니다. 모형마다 칼만 필터로 매달 계수를 고치고, 옛 자료를 얼마나 빨리 "
+          + "잊을지(망각계수 λ)도 직전 예측 오차를 줄이는 쪽으로 스스로 고칩니다(지금 평균 λ "
+          + M.모델.λ평균.toFixed(3) + "). 모형 가중치는 ConfHedge 알고리즘이 정하며, 손볼 설정값이 없습니다. "
+          + "모형 풀에는 「지금 값이 그대로 간다」와 「장기 평균 상승률로 간다」 두 기준 예측도 함께 넣어, "
+          + "회귀 모형들이 기준선보다 못한 앞날에서는 가중치가 기준선으로 옮겨 가게 했습니다(지금 두 기준의 몫 "
+          + ((M.모델.기준몫.rw + M.모델.기준몫.flat) * 100).toFixed(0) + "%). "
+          + "Yusupova · Pavlidis · Pavlidis(2019)가 영국 지역 주택가격 예측에 쓴 방법을 따랐습니다. "
+          + "아래 설명의 특성과 기준선 섞기 · 구간 · 기여 계산은 머신러닝(GBDT) 예측과 같습니다."
+        : M.모델.종류 === "딥"
         ? "예측은 딥러닝(다층 신경망)으로 합니다. 앞선기간마다 입력에서 출력으로 바로 가는 선형층을 "
           + "먼저 맞추고, 은닉층 둘(" + DL설정.은닉1 + " · " + DL설정.은닉2 + "개 노드, ReLU)의 망이 "
           + "선형층이 못 맞힌 나머지를 배웁니다. 선형층은 짧은 앞날을, 은닉층은 꺾임을 맡습니다. "
@@ -3320,7 +3742,23 @@
         : "예측은 그래디언트 부스팅 회귀나무(GBDT)로 합니다. 얕은 나무 "
           + M.모델.나무들.length + "그루를 차례로 이어 붙이되, 각 그루는 앞 그루들이 "
           + "남긴 오차만 맞히도록 배웁니다. 표 형태 자료에서 가장 꾸준히 이기는 방법입니다.")));
-    주.appendChild(el("p", null,
+    if (M.모델.종류 === "ADMA") 주.appendChild(el("p", null,
+      "지역마다 따로 계산합니다. 「" + 고른예측.분야 + "」 지역 " + Object.keys(M.모델.계수).length
+      + "곳 각각에 대해, 앞선기간마다 모형 " + M.모델.모형수 + "개를 돌렸습니다. "
+      + "변수는 모두 넣되 " + M.모델.PIP.length + "개 묶음("
+      + M.모델.PIP.map(function (b) { return "「" + b.이름 + "」"; }).join(", ")
+      + ")으로 나누어, 묶음을 넣고 빼는 모든 조합을 모형으로 삼았습니다. 최근 흐름(1기 · 3기 · 반년 변화)과 "
+      + "상수는 모든 모형에 들어갑니다. 한 묶음 안의 여러 변수는 첫 주성분 하나로 줄였습니다. "
+      + "계절 자리 · 지역 번호는 지역마다 따로 돌리므로 넣지 않았습니다. "
+      + "또 「" + 고른예측.년 + "년 뒤에 얼마나 달라지는가」를 바로 맞히며, 그 값은 " + 고른예측.년
+      + "년이 지나야 보이므로 그때 가서 계수를 고칩니다. "
+      + "지금 묶음별 포함확률(모형 가중치 가운데 그 묶음이 든 모형의 몫, 지역 · 앞선기간 평균)은 "
+      + M.모델.PIP.slice().sort(function (a, b) { return b.값 - a.값; }).map(function (b) {
+          return "「" + b.이름 + "」 " + (b.값 * 100).toFixed(0) + "%";
+        }).join(", ") + " 입니다. "
+      + "감춘 구간의 성적은 그 시점까지 보인 자료만으로 낸 예측의 오차입니다. 다른 두 방식은 감춘 구간 앞에서 "
+      + "배움을 멈추지만, ADMA 는 매달 계수를 고치는 방법이라 감춘 구간 안에서도 지난 자료로 고쳐 나갑니다(미래 값은 쓰지 않음)."));
+    if (M.모델.종류 !== "ADMA") 주.appendChild(el("p", null,
       "이 지역 하나만 보지 않습니다. 같은 「" + 고른예측.분야 + "」 의 지역 "
       + M.계열들.length + "곳을 한 표에 쌓아 " + num(M.모델.줄수) + "줄로 모델 하나를 배웠습니다. "
       + "한 지역만 보면 200여 시점뿐이라 " + (M.모델.종류 === "딥" ? "망이" : "나무가") + " 배울 것이 없습니다. "
@@ -3328,14 +3766,15 @@
       + "또 한 칸씩 이어 붙여 나가지 않고 「" + 고른예측.년 + "년 뒤에 얼마나 달라지는가」를 "
       + "바로 맞힙니다. 되풀이해 이으면 오차가 눈덩이로 불어나기 때문입니다."));
     주.appendChild(el("p", null,
-      (M.모델.종류 === "딥" ? "망이" : "나무가") + " 보는 것은 " + (특성수 - 1) + "가지입니다 — 최근 흐름(1기 · 3기 · 반년), "
+      (M.모델.종류 === "딥" ? "망이" : M.모델.종류 === "ADMA" ? "모형들이" : "나무가") + " 보는 것은 " + (특성수 - 1) + "가지입니다 — 최근 흐름(1기 · 3기 · 반년), "
       + "한 해 · 세 해 변화, 이동평균과의 거리, 출렁임, 장기 상승세, 최근 고점·저점 사이 위치, "
       + "계절 자리, 지역, 전국 지수와의 거리와 전국의 한 해 변화(부동산은 지역끼리 같이 "
       + "움직이므로 제 계열만 보는 것보다 훨씬 많이 압니다), 그리고 KOSIS 인구 · 고용 "
       + "자료(생산연령인구 비중 · 고령인구 비중 · 고용률 · 순이동)입니다. "
       + "인구 비중 둘은 장래인구추계라 2052년까지 공식 수치가 이미 "
       + "있어, 「" + 고른예측.년 + "년 뒤 인구가 얼마나 바뀌는지」를 지어내지 않고 그대로 "
-      + "넣을 수 있습니다. 고용률 · 순이동은 앞날 공식 수치가 없어 마지막 실측값을 이어 둡니다."));
+      + "넣을 수 있습니다. 고용률 · 순이동은 앞날 공식 수치가 없어 마지막 실측값을 이어 둡니다."
+      + (M.모델.종류 === "ADMA" ? " (ADMA 는 이 가운데 계절 자리 · 지역을 쓰지 않습니다.)" : "")));
     if (M.공급 && M.공급.있나) {
       var 공 = M.공급;
       주.appendChild(el("p", null,
@@ -4560,7 +4999,7 @@
   }
 
   /* ---------- 예측 방식 단추 (2026-12-31) ----------
-     제목 아래 · 탭 위에 「머신러닝(GBDT) 예측」「딥러닝 예측」 단추 둘을 둔다.
+     제목 아래 · 탭 위에 「머신러닝(GBDT) 예측」「딥러닝 예측」「동적모형평균(ADMA) 예측」 단추 셋을 둔다.
      (처음 이름 「일반 시계열 예측」은 2026-12-31 에 바꿨다 · GBDT 는 고전 시계열 모형이 아니라 머신러닝이다)
      처음에는 머신러닝(GBDT) 예측이 눌린(반전) 상태로 연다. 화면 모양은 같고 예측 숫자만 바뀐다. */
   function 방식단추깔기() {
@@ -4569,7 +5008,7 @@
     var 줄 = el("div", "modebar");
     줄.setAttribute("role", "group");
     줄.setAttribute("aria-label", "예측 방식");
-    [["일반", "머신러닝(GBDT) 예측"], ["딥러닝", "딥러닝 예측"]].forEach(function (p) {
+    [["일반", "머신러닝(GBDT) 예측"], ["딥러닝", "딥러닝 예측"], ["ADMA", "동적모형평균(ADMA) 예측"]].forEach(function (p) {
       var b = el("button", "mode-btn", p[1]);
       b.type = "button";
       b.dataset.mode = p[0];
