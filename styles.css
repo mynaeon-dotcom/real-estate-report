@@ -449,11 +449,14 @@ select.judge[data-v="제외"]{border-color:rgba(239,68,68,.5);color:#fca5a5}
 html.busy,html.busy *{cursor:progress !important}
 @media (prefers-reduced-motion:reduce){#busy .hg{animation:none}}
 /* ---------- 예측 방식 단추 (2026-12-31) · 제목 아래 · 탭 위 ----------
-   파란 네모 단추 둘. 눌린 쪽(aria-pressed=true)은 흰 바탕 · 파란 글자로 반전한다. */
-.modebar{display:flex;gap:10px;margin:4px 0 14px}
-.mode-btn{appearance:none;border:2px solid #4472C4;background:#4472C4;color:#fff;
-  font:inherit;font-weight:700;font-size:15px;padding:9px 18px;border-radius:2px;cursor:pointer;
+   파란 네모 단추 둘 · 처음보다 2배 크게 · 글자는 주황 (홍박사님 요청).
+   주황 글자가 파란 바탕에서 잘 읽히도록 파랑을 한 단계 짙게 두었다.
+   눌린 쪽(aria-pressed=true)은 흰 바탕으로 반전하고, 흰 바탕에서도 읽히는 짙은 주황을 쓴다. */
+.modebar{display:flex;gap:16px;margin:8px 0 20px;flex-wrap:wrap}
+.mode-btn{appearance:none;border:3px solid #2F5597;background:#2F5597;color:#FFA94D;
+  font:inherit;font-weight:800;font-size:30px;line-height:1.2;padding:18px 36px;border-radius:3px;cursor:pointer;
   transition:background .15s,color .15s}
-.mode-btn:hover{background:#3a63ad;border-color:#3a63ad}
-.mode-btn[aria-pressed="true"]{background:#fff;color:#2f56a0;border-color:#4472C4}
-.mode-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.mode-btn:hover{background:#264a87;border-color:#264a87}
+.mode-btn[aria-pressed="true"]{background:#fff;color:#D9480F;border-color:#2F5597}
+.mode-btn:focus-visible{outline:3px solid #fff;outline-offset:3px}
+@media (max-width:640px){.mode-btn{font-size:20px;padding:12px 20px}}
