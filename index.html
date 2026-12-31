@@ -3,186 +3,141 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>부동산 경제 및 법률 보고서</title>
-<link rel="stylesheet" href="styles.css?v=3579218683">
+<title>홍박사의 부동산 분석 및 예측</title>
+<link rel="stylesheet" href="styles.css?v=2251419004">
+<style>
+/* 처음 열 때 자료를 받는 동안 빈 화면 대신 보이는 안내. 자료가 그려지면 로더가 지운다. */
+#load-overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:10px;pointer-events:none;z-index:50;
+  color:#e8ecf8;font-family:"Malgun Gothic","맑은 고딕",system-ui,sans-serif}
+#load-overlay .big{font-size:30.67px;letter-spacing:.02em}
+#load-overlay .big i{font-style:normal;display:inline-block;animation:ld 1.4s infinite}
+#load-overlay .big i:nth-child(2){animation-delay:.2s}
+#load-overlay .big i:nth-child(3){animation-delay:.4s}
+#load-msg{font-size:15.67px;color:#8e9ab8;min-height:1em}
+@keyframes ld{0%,80%,100%{opacity:.2}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){#load-overlay .big i{animation:none}}
+</style>
 </head>
 <body>
+<div id="load-overlay" role="status" aria-live="polite">
+  <div class="big">데이터 로딩중<i>.</i><i>.</i><i>.</i></div>
+  <div id="load-msg"></div>
+</div>
 <div class="wrap">
 
+  <!-- 영문 부제와 머리말 칩 다섯은 2026-09-20 에 뺐다 (부장님 지시).
+       같은 숫자는 아래 꼬리말이 자료를 읽어 채운다. -->
   <header class="topbar">
-    <div class="brand">부동산 경제 및 법률 보고서 <span>&#9679;</span></div>
-    <div class="sub-en">REAL ESTATE ECONOMY & LAW BRIEF · WEB APP</div>
-    <div class="spacer"></div>
-    <span class="chip">원본 <b>부동산보고서-실제.csv</b></span>
-    <span class="chip">줄 수 <b>1326</b></span>
-    <span class="chip">기간 <b>2026-09-17 ~ 2026-09-17</b></span>
-    <span class="chip">핵심내용 빈칸 <b>1242</b></span>
-    <span class="chip">원문링크 빈칸 <b>0</b></span>
+    <div class="brand">홍박사의 부동산 분석 및 예측 <span>&#9679;</span></div>
   </header>
 
   <nav class="tabs" role="tablist">
-      <button class="tab" role="tab" tabindex="0" aria-selected="true" data-tab="today"><span class="no">01</span>오늘 보고서</button>
-      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="trend"><span class="no">02</span>흐름</button>
-      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="records"><span class="no">03</span>전체 기록</button>
-      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="todo"><span class="no">04</span>챙길 것</button>
-      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="insight"><span class="no">05</span>발견</button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="true" data-tab="forecast"><span class="no">01</span>부동산 예측<small class="sub">(광역시도 단위)</small></button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="forecast_gu"><span class="no">02</span>부동산 예측<small class="sub">(서울 자치구 단위)</small></button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="econ"><span class="no">03</span>경제 지표</button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="realty"><span class="no">04</span>부동산 지표</button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="supply"><span class="no">05</span>부동산 공급</button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="pop"><span class="no">06</span>인구사회 지표</button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="news"><span class="no">07</span>뉴스</button>
+      <button class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="papers"><span class="no">08</span>논문</button>
   </nav>
 
 
-    <!-- 01 오늘 보고서 -->
-    <section class="page" data-page="today" role="tabpanel">
+    <!-- 01 부동산 예측 -->
+    <section class="page" data-page="forecast" role="tabpanel">
       <div class="pagehead">
-        <h2>오늘 보고서</h2>
-        <p>이 날 채택한 것이 네 덩어리로 나옵니다. 그대로 보고서 순서입니다.</p>
+        <h2>부동산 예측 (광역시도 단위)</h2>
+        <p>지역 · 분야별로 앞으로 1년 · 2년 · 3년 · 5년을 내다봅니다. 아래에 왜 그렇게 나왔는지 함께 적었습니다.</p>
+      </div>
+      <div id="forecast-body"></div>
+    </section>
+
+    <!-- 01-2 부동산 예측 (서울 자치구 단위) · 2026-12-26 추가 -->
+    <section class="page hide" data-page="forecast_gu" role="tabpanel">
+      <div class="pagehead">
+        <h2>부동산 예측 (서울 자치구 단위)</h2>
+        <p>서울 25개 자치구의 아파트 · 단독·다가구 · 연립·다세대 · 토지를 앞으로 1년 · 2년 · 3년 · 5년 내다봅니다. 아래에 왜 그렇게 나왔는지 함께 적었습니다.</p>
+      </div>
+      <div id="forecastgu-body"></div>
+    </section>
+
+    <!-- 02 경제 지표 -->
+    <section class="page hide" data-page="econ" role="tabpanel">
+      <div class="pagehead">
+        <h2>경제 지표</h2>
+        <p>한국은행 ECOS 에서 받아 온 값입니다. 카드를 누르면 오른쪽 추이가 바뀝니다.</p>
+      </div>
+      <div id="econ-body"></div>
+    </section>
+
+    <!-- 03 부동산 지표 -->
+    <section class="page hide" data-page="realty" role="tabpanel">
+      <div class="pagehead">
+        <h2>부동산 지표</h2>
+        <p>한국부동산원 R-ONE 의 전국 지표와 시도별 지표입니다.</p>
+      </div>
+      <div id="realty-body"></div>
+    </section>
+
+    <!-- 04 부동산 공급 (2026-09-26 추가) -->
+    <section class="page hide" data-page="supply" role="tabpanel">
+      <div class="pagehead">
+        <h2>부동산 공급 데이터</h2>
+        <p>국토교통부 통계누리의 착공 · 준공 · 분양 실적과 공동주택 재고입니다. 부동산 예측 모델이 읽는 변수이기도 합니다.</p>
+      </div>
+      <div id="supply-body"></div>
+    </section>
+
+    <!-- 05 인구사회 지표 -->
+    <section class="page hide" data-page="pop" role="tabpanel">
+      <div class="pagehead">
+        <h2>인구사회 지표</h2>
+        <p>KOSIS 인구통계 · 고용통계입니다. 예측 모델이 읽는 바탕자료이기도 합니다.</p>
+      </div>
+      <div id="pop-body"></div>
+    </section>
+
+    <!-- 06 뉴스 -->
+    <section class="page hide" data-page="news" role="tabpanel">
+      <div class="pagehead">
+        <h2>뉴스</h2>
+        <p>검색기간과 검색조건을 정해 걸러 봅니다. 조건은 체크하는 즉시 새겨 둡니다.</p>
         <div class="spacer"></div>
-        <label class="saveinfo" for="dsel">볼 날짜&nbsp;</label>
-        <select id="dsel"></select>
+        <span id="news-toolbar"></span>
       </div>
-      <div id="today-conclusion" class="conclusion"></div>
-      <div id="today-kpis" class="grid kpis"></div>
-      <div id="today-groups"></div>
+      <div id="news-body"></div>
     </section>
 
-    <!-- 02 흐름 -->
-    <section class="page hide" data-page="trend" role="tabpanel">
+    <!-- 07 논문 -->
+    <section class="page hide" data-page="papers" role="tabpanel">
       <div class="pagehead">
-        <h2>흐름</h2>
-        <p>기간 전체에서 얼마나 훑고 얼마나 채택했는지 봅니다.</p>
-      </div>
-      <div id="trend-kpis" class="grid kpis"></div>
-      <div class="panel mb">
-        <h3><span class="mk">&#9642;</span>날짜별 훑은 건수와 채택</h3>
-        <p class="desc">자료가 없는 날은 0 으로 지어 채우지 않고 빼 두었습니다 (평일만).</p>
-        <div id="chart-daily"></div>
-      </div>
-      <div class="grid cols3 mb">
-        <div class="panel">
-          <h3><span class="mk">&#9642;</span>상태 분포</h3>
-          <p class="desc">전체 자료를 채택 · 보류 · 제외로 나눈 것</p>
-          <div id="chart-status"></div>
-        </div>
-        <div class="panel">
-          <h3><span class="mk">&#9642;</span>갈래별 채택</h3>
-          <p class="desc">채택한 것만 셉니다</p>
-          <div id="bar-gal"></div>
-        </div>
-        <div class="panel">
-          <h3><span class="mk">&#9642;</span>국내 · 해외</h3>
-          <p class="desc">채택한 것만 셉니다</p>
-          <div id="bar-dom"></div>
-        </div>
-      </div>
-      <div class="panel">
-        <h3><span class="mk">&#9642;</span>출처별 채택 순위</h3>
-        <p class="desc">막대 합계가 전체 채택 건수와 같습니다</p>
-        <div id="bar-source"></div>
-      </div>
-    </section>
-
-    <!-- 03 전체 기록 -->
-    <section class="page hide" data-page="records" role="tabpanel">
-      <div class="pagehead">
-        <h2>전체 기록</h2>
-        <p>한 줄 추가 · 검색 · 거르기 · 정렬 · 브라우저 저장이 됩니다.</p>
-      </div>
-      <div class="panel mb">
-        <h3><span class="mk">&#9642;</span>한 줄 추가하기</h3>
-        <p class="desc">추가한 줄은 이 브라우저에만 저장됩니다. 원본 CSV 는 고치지 않습니다.</p>
-        <div class="formgrid">
-          <label>수집일<input type="date" data-f="수집일"></label>
-          <label>갈래<select data-f="갈래"><option>논문</option><option>뉴스</option><option>재결</option><option>판례</option><option>법령</option></select></label>
-          <label>제목<input data-f="제목" placeholder="필수"></label>
-          <label>게재일<input type="date" data-f="게재일"></label>
-          <label>출처<input data-f="출처"></label>
-          <label>국내해외<select data-f="국내해외"><option>국내</option><option>해외</option></select></label>
-          <label>저널등급<select data-f="저널등급"><option>해당없음</option><option>일반</option><option>탑저널</option></select></label>
-          <label>사건번호<input data-f="사건번호"></label>
-          <label>원문링크<input data-f="원문링크"></label>
-          <label>핵심내용<input data-f="핵심내용"></label>
-          <label>방법론<input data-f="방법론"></label>
-          <label>주요결론<input data-f="주요결론"></label>
-          <label>업무관련성<input data-f="업무관련성"></label>
-          <label>상태<select data-f="상태"><option>채택</option><option>보류</option><option>제외</option></select></label>
-          <label>제외사유<input data-f="제외사유"></label>
-          <label>전원합의체<select data-f="전원합의체"><option>N</option><option>Y</option></select></label>
-        </div>
-        <div class="toolbar">
-          <button class="btn primary" id="btn-add">추가</button>
-          <button class="btn" id="btn-dl">CSV 내려받기</button>
-          <label class="btn" for="file">CSV 불러오기</label>
-          <input id="file" type="file" accept=".csv" class="hide">
-          <button class="btn" id="btn-reset">원본으로 되돌리기</button>
-          <span class="spacer"></span>
-          <span class="saveinfo" id="saveinfo"></span>
-        </div>
-      </div>
-      <div class="toolbar">
-        <input id="q" placeholder="제목 · 출처 · 사건번호로 검색" style="min-width:220px">
-        <select id="fgal"><option value="">갈래 전체</option><option>논문</option><option>뉴스</option><option>재결</option><option>판례</option><option>법령</option></select>
-        <select id="fstat"><option value="">상태 전체</option><option>채택</option><option>보류</option><option>제외</option></select>
-        <span class="spacer"></span>
-        <span class="saveinfo" id="cnt"></span>
-      </div>
-      <div class="tablebox">
-        <table>
-          <thead id="thead"><tr>
-            <th data-k="수집일">수집일</th><th data-k="갈래">갈래</th><th data-k="제목">제목</th>
-            <th data-k="게재일">게재일</th><th data-k="출처">출처</th><th data-k="국내해외">국내해외</th>
-            <th data-k="저널등급">저널등급</th><th data-k="사건번호">사건번호</th><th data-k="상태">상태</th>
-            <th data-k="제외사유">제외사유</th><th data-k="보류일수">보류일수</th><th data-k="전원합의체">전합</th>
-          </tr></thead>
-          <tbody id="tbody"></tbody>
-        </table>
-      </div>
-      <p class="desc" id="tnote"></p>
-    </section>
-
-    <!-- 04 챙길 것 -->
-    <section class="page hide" data-page="todo" role="tabpanel">
-      <div class="pagehead">
-        <h2>챙길 것</h2>
-        <p>보내기 전에 사람이 봐야 하는 자리입니다. 멈출 자리는 7번(발송 직전)입니다.</p>
+        <h2>논문</h2>
+        <p>해외 탑 저널 논문이 맨 앞에 옵니다. 방법론과 주요내용을 함께 봅니다.</p>
         <div class="spacer"></div>
-        <span class="chip" id="todo-left"></span>
+        <span id="papers-toolbar"></span>
       </div>
-      <div class="grid cols2">
-        <div class="panel">
-          <h3><span class="mk">&#9642;</span>발송 전 점검</h3>
-          <p class="desc">눌러서 체크하면 이 브라우저에 저장됩니다</p>
-          <div id="check-list"></div>
-        </div>
-        <div class="panel">
-          <h3><span class="mk">&#9642;</span>보류로 남겨 둔 것</h3>
-          <p class="desc">오래 묵은 순서입니다</p>
-          <div id="hold-list"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 05 발견 -->
-    <section class="page hide" data-page="insight" role="tabpanel">
-      <div class="pagehead">
-        <h2>발견</h2>
-        <p>자료에서 바로 읽히는 것만 적었습니다. 근거 숫자를 함께 붙였습니다.</p>
-      </div>
-      <div id="findings"></div>
+      <div id="papers-body"></div>
     </section>
 
 
   <footer class="foot">
-    원본 · 부동산보고서-실제.csv (1326줄 · 2026-09-17 ~ 2026-09-17) · 형식 csv (UTF-8)<br>
+    <span id="meta-foot">원본 · Supabase · public.records</span><br>
     세는 규칙 · 건수로 셉니다. 빈칸은 0 으로 바꾸지 않고 빈칸인 채로 셉니다.
-    갈래별 하루 채택 목표 — 논문 3 · 뉴스 10 · 재결 10 · 판례와 법령은 상한 없음.
+    갈래별 하루 채택 목표 — 논문 3 · 뉴스 10 · 재결 10 · 판례는 상한 없음.
     오래된 기준 — 자료의 게재일이 수집일로부터 뉴스 7일 · 논문 3년 · 판례 3년을 넘으면 「지남」.<br>
     연습용 가상 자료입니다. 실제 논문 · 판례 · 기관 자료가 아닙니다. 회사 실자료는 넣지 않았습니다.
   </footer>
 </div>
 
 <script>
-window.APP_CONFIG = {"title": "부동산 경제 및 법률 보고서", "primary_color": "#2563EB", "menu_items": [{"id": "today", "label": "오늘 보고서"}, {"id": "trend", "label": "흐름"}, {"id": "records", "label": "전체 기록"}, {"id": "todo", "label": "챙길 것"}, {"id": "insight", "label": "발견"}], "criteria": {"daily_target": {"논문": 3, "뉴스": 10}, "stale_days": {"뉴스": 7, "논문": 1095}, "top_journal_first": true, "hold_limit_days": null}, "storage_key": "budongsan-report-webapp-v1", "design": "B 오늘 보고서형 (목록)"};
-
+/* 이 판에는 자료가 들어 있지 않다. supabase-loader.js 가 열릴 때마다 읽어 온다.
+   APP_VER 은 로더가 script.js 를 부를 때 붙이는 캐시 번호다. */
+window.APP_CONFIG = {"title": "홍박사의 부동산 분석 및 예측", "primary_color": "#2563EB", "menu_items": [{"id": "forecast", "label": "부동산 예측 (광역시도 단위)"}, {"id": "forecast_gu", "label": "부동산 예측 (서울 자치구 단위)"}, {"id": "econ", "label": "경제 지표"}, {"id": "realty", "label": "부동산 지표"}, {"id": "supply", "label": "부동산 공급"}, {"id": "pop", "label": "인구사회 지표"}, {"id": "news", "label": "뉴스"}, {"id": "papers", "label": "논문"}], "criteria": {"daily_target": {"논문": 3, "뉴스": 10}, "stale_days": {"뉴스": 7, "논문": 1095}, "top_journal_first": true, "hold_limit_days": null}, "storage_key": "budongsan-report-webapp-v1", "design": "B 오늘 보고서형 (목록)"};
+window.APP_VER    = "2251419004";
 </script>
-<div id="load-msg" style="margin:24px;color:#64748B;font:14px sans-serif"></div>
+<!-- 배포 때 미리 배운 예측 모델 (예측미리.js · 자료 지문이 다르면 화면이 그 자리에서 배운다) -->
+<script src="forecast-cache.js?v=3870140407"></script>
 <script src="config.js"></script>
 <script src="supabase-loader.js"></script>
 </body>
