@@ -5019,11 +5019,72 @@
         줄.querySelectorAll(".mode-btn").forEach(function (x) {
           x.setAttribute("aria-pressed", String(x.dataset.mode === 예측방식));
         });
+        연결선그리기();
         renderToday();
       });
       줄.appendChild(b);
     });
     탭줄.parentNode.insertBefore(줄, 탭줄);
+    연결선그리기();
+    window.addEventListener("resize", 연결선그리기);
+    탭줄.addEventListener("scroll", 연결선그리기, { passive: true });   // 좁은 화면에서 탭 줄이 옆으로 밀릴 때
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(연결선그리기);
+    setTimeout(연결선그리기, 300);
+  }
+
+  /* ---------- 눌린 예측 방식 단추 → 01 · 02 예측 탭 연결선 (2026-12-31 · 홍박사님 요청) ----------
+     눌린 단추 밑에서 내려와 옆으로 가서 두 예측 탭 사이에서 갈라져 각 탭으로 들어간다.
+     밝은 점선이 단추에서 탭 쪽으로 흘러 전류가 흐르는 것처럼 보이게 한다 (CSS .mode-link .flow).
+     자리는 그릴 때마다 실제 화면 좌표로 잰다 (창 크기를 바꾸거나 단추를 누를 때 다시 그린다). */
+  function 연결선그리기() {
+    var 줄 = document.querySelector(".modebar"), 탭줄 = document.querySelector("nav.tabs");
+    if (!줄 || !탭줄) return;
+    var 부모 = 줄.parentNode;
+    if (getComputedStyle(부모).position === "static") 부모.style.position = "relative";
+    var 단추 = 줄.querySelector('.mode-btn[aria-pressed="true"]');
+    var 탭1 = 탭줄.querySelector('.tab[data-tab="forecast"]'), 탭2 = 탭줄.querySelector('.tab[data-tab="forecast_gu"]');
+    var svg = 부모.querySelector("svg.mode-link");
+    if (!단추 || !탭1 || !탭2) { if (svg) svg.style.display = "none"; return; }
+    var NS = "http://www.w3.org/2000/svg";
+    if (!svg) {
+      svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("class", "mode-link");
+      svg.setAttribute("aria-hidden", "true");
+      부모.insertBefore(svg, 줄);
+    }
+    svg.style.display = "";
+    var 기준 = 부모.getBoundingClientRect();
+    function 자리(e) {
+      var r = e.getBoundingClientRect();
+      return { x: r.left - 기준.left + r.width / 2, 위: r.top - 기준.top, 아래: r.bottom - 기준.top };
+    }
+    var b = 자리(단추), t1 = 자리(탭1), t2 = 자리(탭2);
+    var 탭위 = Math.min(t1.위, t2.위);
+    var 틈 = 탭위 - b.아래;
+    if (틈 < 12) { svg.style.display = "none"; return; }   // 줄이 겹쳐 그릴 자리가 없으면 그리지 않는다
+    var y1 = b.아래 + 틈 * 0.4, y2 = b.아래 + 틈 * 0.72, 가운데 = (t1.x + t2.x) / 2;
+    function 길(끝) {
+      return "M" + b.x + " " + b.아래 + " V" + y1 + " H" + 가운데 + " V" + y2
+        + " H" + 끝.x + " V" + 끝.위;
+    }
+    var 길들 = [길(t1), 길(t2)];
+    svg.setAttribute("width", 기준.width);
+    svg.setAttribute("height", 탭위 + 4);
+    svg.innerHTML = "";
+    ["base", "flow"].forEach(function (층) {
+      길들.forEach(function (d) {
+        var p = document.createElementNS(NS, "path");
+        p.setAttribute("d", d);
+        p.setAttribute("class", 층);
+        svg.appendChild(p);
+      });
+    });
+    [t1, t2].forEach(function (끝) {
+      var c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", 끝.x); c.setAttribute("cy", 끝.위);
+      c.setAttribute("r", 3.5); c.setAttribute("class", "spark");
+      svg.appendChild(c);
+    });
   }
 
   /* ---------- 시작 ---------- */

@@ -452,7 +452,7 @@ html.busy,html.busy *{cursor:progress !important}
    파란 네모 단추 둘 · 처음보다 2배 크게 · 글자는 주황 (홍박사님 요청).
    주황 글자가 파란 바탕에서 잘 읽히도록 파랑을 한 단계 짙게 두었다.
    눌린 쪽(aria-pressed=true)은 흰 바탕으로 반전하고, 흰 바탕에서도 읽히는 짙은 주황을 쓴다. */
-.modebar{display:flex;gap:16px;margin:8px 0 20px;flex-wrap:wrap}
+.modebar{display:flex;gap:16px;margin:8px 0 44px;flex-wrap:wrap;position:relative;z-index:2}
 .mode-btn{appearance:none;border:3px solid #2F5597;background:#2F5597;color:#FFA94D;
   font:inherit;font-weight:800;font-size:30px;line-height:1.2;padding:18px 36px;border-radius:3px;cursor:pointer;
   transition:background .15s,color .15s}
@@ -460,3 +460,17 @@ html.busy,html.busy *{cursor:progress !important}
 .mode-btn[aria-pressed="true"]{background:#fff;color:#D9480F;border-color:#2F5597}
 .mode-btn:focus-visible{outline:3px solid #fff;outline-offset:3px}
 @media (max-width:640px){.mode-btn{font-size:20px;padding:12px 20px}}
+
+/* ---------- 눌린 예측 방식 단추 → 01 · 02 예측 탭 연결선 (2026-12-31) ----------
+   바탕 선 위로 밝은 점선이 단추에서 탭 쪽으로 흘러 전류처럼 보인다. */
+svg.mode-link{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:1}
+svg.mode-link .base{fill:none;stroke:#2F5597;stroke-width:3}
+svg.mode-link .flow{fill:none;stroke:#9BE7FF;stroke-width:3;stroke-linecap:round;
+  stroke-dasharray:10 22;animation:mode-current 0.9s linear infinite;
+  filter:drop-shadow(0 0 3px #9BE7FF) drop-shadow(0 0 7px #3FA9FF)}
+svg.mode-link .spark{fill:#9BE7FF;filter:drop-shadow(0 0 4px #3FA9FF);animation:mode-spark 0.9s ease-in-out infinite}
+@keyframes mode-current{to{stroke-dashoffset:-32}}
+@keyframes mode-spark{0%,100%{opacity:.45}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){
+  svg.mode-link .flow,svg.mode-link .spark{animation:none}
+}
